@@ -10,19 +10,24 @@ Provides norm_name() to format personal names as 'Familia I.O.' or
 inverted order).
 """
 
-from __future__ import annotations
 import re
 
 
-# base character classes (RU/EN)
-PAT_INIT_RU = r"[\u0410-\u042F\u0401]"  # Cyrillic [А–ЯЁ]
-PAT_INIT_EN = r"[A-Z]"
-PAT_INIT = rf"(?:{PAT_INIT_RU}|{PAT_INIT_EN})"
+PAT_LAT_UP = r"A-Z"
+PAT_LAT_LO = r"a-z"
+PAT_LAT = rf"{PAT_LAT_UP}{PAT_LAT_LO}"
+PAT_CYR_UP = r"\u0410-\u042F\u0401"  # А-Я + Ё
+PAT_CYR_LO = r"\u0430-\u044F\u0451"  # а-я + ё
+PAT_CYR = rf"{PAT_CYR_UP}{PAT_CYR_LO}"
+PAT_LETTER = rf"{PAT_LAT}{PAT_CYR}"
 
-# familia patterns (support ALL CAPS and hyphenated)
-PAT_FAM_RU = r"[\u0410-\u042F\u0401][\u0410-\u044F\u0401\u0451\-]+"  # Cyrillic [А–Я, а–я, Ёё]
-PAT_FAM_EN = r"[A-Z][A-Za-z\-]+"
-PAT_FAM = rf"(?:{PAT_FAM_RU}|{PAT_FAM_EN})"
+PAT_INIT = rf"[{PAT_LETTER}]"
+
+PAT_FAM_EN = rf"[{PAT_LAT_UP}][{PAT_LAT}\-]+"
+PAT_FAM_RU = rf"[{PAT_CYR_UP}][{PAT_CYR}\-]+"
+PAT_FAM = rf"(?:{PAT_FAM_EN}|{PAT_FAM_RU})"
+
+PAT_WORD = rf"[{PAT_LETTER}][{PAT_LETTER}\-]+"
 
 # compiled regexes
 RE_CANON_2 = re.compile(rf"^(?P<fam>{PAT_FAM}) (?P<i1>{PAT_INIT})\.(?P<i2>{PAT_INIT})\.$")
@@ -30,10 +35,10 @@ RE_CANON_1 = re.compile(rf"^(?P<fam>{PAT_FAM}) (?P<i1>{PAT_INIT})\.$")
 
 # Firstname + Initial + Familia
 RE_FIRST_INIT_FAM = re.compile(
-    rf"^(?P<first>{PAT_FAM})\s+(?P<i1>{PAT_INIT})\.\s+(?P<fam>{PAT_FAM})$"
+    rf"^(?P<first>{PAT_WORD})\s+(?P<i1>{PAT_INIT})\.\s+(?P<fam>{PAT_WORD})$"
 )
 
-# initials first (dots/spaces): "T.M. Familia", "T. M. Familia", "T M Familia", "T Familia"
+# initials first (dots/spaces)
 RE_INIT_FIRST = re.compile(
     rf"^(?P<i1>{PAT_INIT})\.?\s*(?:(?P<i2>{PAT_INIT})\.?)?\s+(?P<fam>{PAT_FAM})$"
 )
@@ -43,8 +48,8 @@ RE_FAM_INITS = re.compile(
     rf"^(?P<fam>{PAT_FAM})\s+(?P<init>({PAT_INIT}\.\s*{PAT_INIT}\.|{PAT_INIT}\.))$"
 )
 
-# familia + name (+ patronymic): no dots → compress to initials
-RE_FAM_FIRST = re.compile(rf"^(?P<fam>{PAT_FAM}) (?P<i1>{PAT_FAM})(?: (?P<i2>{PAT_FAM}))?$")
+# familia + name (+ patronymic): no dots -> compress to initials
+RE_FAM_FIRST = re.compile(rf"^(?P<fam>{PAT_FAM}) (?P<i1>{PAT_WORD})(?: (?P<i2>{PAT_WORD}))?$")
 
 # familia + initials, missing final dot on second
 RE_MISS_DOT = re.compile(rf"^(?P<fam>{PAT_FAM})\s+(?P<i1>{PAT_INIT})\.(?P<i2>{PAT_INIT})?$")
@@ -94,6 +99,10 @@ def norm_name(s: str) -> str:
     s = re.sub(r"[,\u00A0]+", " ", s)
     s = re.sub(r"\s+", " ", s)
 
+    # normalize lowercase dotted initials: "т.м." → "Т.М."
+    s = re.sub(rf"(?<!\w)([{PAT_LETTER}])(?=\.)", lambda m: m.group(1).upper(), s)
+    s = re.sub(rf"(?<=\.)([{PAT_LETTER}])", lambda m: m.group(1).upper(), s)
+
     # fix compact "M.Ivanova" → "M. Ivanova"
     s = re.sub(rf"(?<!{PAT_INIT})(?P<i>{PAT_INIT})\.(?P<fam>{PAT_FAM})", r"\g<i>. \g<fam>", s)
 
@@ -111,13 +120,13 @@ def norm_name(s: str) -> str:
         first = m["first"]
         i1 = first[0].upper()
         i2 = m["i1"]
-        return f"{fam} {i1}.{i2}."
+        return f"{fam} {i1.upper()}.{i2.upper()}."
 
     # initials first (inversion)
     m = RE_INIT_FIRST.fullmatch(s)
     if m:
         i1, i2, fam = m["i1"], m["i2"], _cap(m["fam"])
-        return f"{fam} {i1}.{i2}." if i2 else f"{fam} {i1}."
+        return f"{fam} {i1.upper()}.{i2.upper()}." if i2 else f"{fam} {i1.upper()}."
 
     # familia + (almost) canonical initials
     m = RE_FAM_INITS.fullmatch(s)
@@ -126,6 +135,7 @@ def norm_name(s: str) -> str:
         init = m["init"].replace(" ", "")
         init = re.sub(rf"^({PAT_INIT})\.$", r"\1.", init)
         init = re.sub(rf"^({PAT_INIT})\.({PAT_INIT})\.?$", r"\1.\2.", init)
+        init = init.upper()
         return f"{fam} {init}"
 
     # familia + name (+ patronymic) → compress to initials
@@ -144,16 +154,16 @@ def norm_name(s: str) -> str:
     if m:
         fam = _cap(m["fam"])
         i1, i2 = m["i1"], m["i2"]
-        return f"{fam} {i1}.{i2}." if i2 else f"{fam} {i1}."
+        return f"{fam} {i1.upper()}.{i2.upper()}." if i2 else f"{fam} {i1.upper()}."
 
     # familia + initials w/o dots
     m = RE_NO_DOTS.fullmatch(s)
     if m:
         fam = _cap(m["fam"])
         i1, i2 = m["i1"], m["i2"]
-        return f"{fam} {i1}.{i2}." if i2 else f"{fam} {i1}."
+        return f"{fam} {i1.upper()}.{i2.upper()}." if i2 else f"{fam} {i1.upper()}."
 
-    # fallback: take first token as familia, build initials from first letters of next tokens
+    # fallback: take first token as familia and build initials
     parts = s.split()
     if parts:
         fam = _cap(parts[0])
